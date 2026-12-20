@@ -399,6 +399,13 @@ private struct CropActionButton: View {
     }
 }
 
+/// Identifiable wrapper so the crop cover is item-driven: the cover can
+/// never present with a missing image (which showed a black screen).
+struct PendingImage: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
 // MARK: - Tab 1: Lens search
 
 struct LensSearchView: View {
@@ -410,10 +417,23 @@ struct LensSearchView: View {
     @StateObject private var session = SearchSession()
 
     @State private var showPicker = false
-    @State private var pendingImage: UIImage?
-    @State private var showCrop = false
+    @State private var pendingImage: PendingImage?
     @State private var showResults = false
     @State private var manualQuery = ""
+
+    /// Bake orientation in and downscale so the crop screen never has to
+    /// render a full-resolution capture.
+    static func normalized(_ image: UIImage) -> UIImage {
+        let maxDimension: CGFloat = 1600
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxDimension ? maxDimension / longest : 1
+        let target = CGSize(width: image.size.width * scale,
+                            height: image.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -437,11 +457,10 @@ struct LensSearchView: View {
         }
         .onAppear {
             camera.onPhoto = { image in
-                pendingImage = image
-                showCrop = true
+                pendingImage = PendingImage(image: Self.normalized(image))
             }
             camera.onBarcode = { code in
-                guard !showResults, !showCrop else { return }
+                guard !showResults, pendingImage == nil else { return }
                 startSearch(image: nil, barcode: code, text: nil)
             }
             camera.start()
@@ -449,22 +468,23 @@ struct LensSearchView: View {
         .onDisappear { camera.stop() }
         .sheet(isPresented: $showPicker, onDismiss: { camera.start() }) {
             PhotoPicker { image in
-                pendingImage = image
-                showCrop = true
+                pendingImage = PendingImage(image: Self.normalized(image))
             }
         }
-        .fullScreenCover(isPresented: $showCrop, onDismiss: { camera.start() }) {
-            if let pendingImage {
-                CropView(image: pendingImage,
-                         onConfirm: { cropped in
-                             showCrop = false
+        .fullScreenCover(item: $pendingImage, onDismiss: { camera.start() }) { pending in
+            CropView(image: pending.image,
+                     onConfirm: { cropped in
+                         pendingImage = nil
+                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                              startSearch(image: cropped, barcode: nil, text: nil)
-                         },
-                         onUseFullImage: {
-                             showCrop = false
-                             startSearch(image: pendingImage, barcode: nil, text: nil)
-                         })
-            }
+                         }
+                     },
+                     onUseFullImage: {
+                         pendingImage = nil
+                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                             startSearch(image: pending.image, barcode: nil, text: nil)
+                         }
+                     })
         }
         .sheet(isPresented: $showResults, onDismiss: { camera.start() }) {
             ResultsView(session: session)
