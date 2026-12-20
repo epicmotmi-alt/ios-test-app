@@ -68,90 +68,19 @@ struct SavedView: View {
     }
 
     private func savedCard(item: SavedProduct) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                ProductThumbnail(urlString: item.thumbnailURL, size: 72)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        StoreBadge(store: item.store)
-                        Text(item.savedAt, style: .date)
-                            .font(.caption2)
-                            .foregroundColor(Theme.secondaryText)
-                    }
-                    Text(item.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                    if let price = item.lowestPriceSAR {
-                        Text(PriceFormat.sar(price))
-                            .font(.title3.bold())
-                            .foregroundColor(Theme.green)
-                    } else {
-                        Text("السعر غير معروف")
-                            .font(.subheadline)
-                            .foregroundColor(Theme.secondaryText)
-                    }
-                    if let delta = deltas[item.id] {
-                        deltaBadge(delta: delta)
-                    }
-                }
-                Spacer()
-            }
-            HStack(spacing: 10) {
-                Button {
-                    refresh(item: item)
-                } label: {
-                    HStack(spacing: 6) {
-                        if refreshingIDs.contains(item.id) {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Text("تحديث الأسعار")
-                    }
-                    .font(.subheadline.weight(.bold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(Theme.brandGradient, in: Capsule())
-                }
-                .disabled(refreshingIDs.contains(item.id))
-
-                Button {
-                    if let url = URL(string: item.link) {
-                        Haptics.tap()
-                        safariItem = SavedSafariItem(url: url)
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("فتح في المتجر")
-                        Image(systemName: "arrow.up.left.square.fill")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Theme.violet)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(Theme.violet.opacity(0.10), in: Capsule())
-                }
-            }
-        }
-        .padding(14)
-        .laqtaCard()
+        SavedCardView(
+            item: item,
+            isRefreshing: refreshingIDs.contains(item.id),
+            delta: deltas[item.id],
+            onRefresh: { refresh(item: item) },
+            onOpen: { openStore(item: item) }
+        )
     }
 
-    @ViewBuilder
-    private func deltaBadge(delta: Double) -> some View {
-        if abs(delta) < 0.5 {
-            Label("السعر ثابت منذ آخر تحديث", systemImage: "equal.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(Theme.secondaryText)
-        } else if delta < 0 {
-            Label("انخفض \(PriceFormat.sar(abs(delta)))", systemImage: "arrow.down.circle.fill")
-                .font(.caption.weight(.bold))
-                .foregroundColor(Theme.green)
-        } else {
-            Label("ارتفع \(PriceFormat.sar(delta))", systemImage: "arrow.up.circle.fill")
-                .font(.caption.weight(.bold))
-                .foregroundColor(Theme.red)
+    private func openStore(item: SavedProduct) {
+        if let url = URL(string: item.link) {
+            Haptics.tap()
+            safariItem = SavedSafariItem(url: url)
         }
     }
 
@@ -198,4 +127,122 @@ struct SavedView: View {
 private struct SavedSafariItem: Identifiable {
     let id = UUID()
     let url: URL
+}
+
+// MARK: - Saved card components
+
+private struct SavedCardView: View {
+    let item: SavedProduct
+    let isRefreshing: Bool
+    let delta: Double?
+    var onRefresh: () -> Void
+    var onOpen: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            topRow
+            actionRow
+        }
+        .padding(14)
+        .laqtaCard()
+    }
+
+    private var topRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ProductThumbnail(urlString: item.thumbnailURL, size: 72)
+            details
+            Spacer()
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                StoreBadge(store: item.store)
+                Text(item.savedAt, style: .date)
+                    .font(.caption2)
+                    .foregroundColor(Theme.secondaryText)
+            }
+            Text(item.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+            priceText
+            if let delta {
+                DeltaBadgeView(delta: delta)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var priceText: some View {
+        if let price = item.lowestPriceSAR {
+            Text(PriceFormat.sar(price))
+                .font(.title3.bold())
+                .foregroundColor(Theme.green)
+        } else {
+            Text("السعر غير معروف")
+                .font(.subheadline)
+                .foregroundColor(Theme.secondaryText)
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 10) {
+            refreshButton
+            openButton
+        }
+    }
+
+    private var refreshButton: some View {
+        Button(action: onRefresh) {
+            HStack(spacing: 6) {
+                if isRefreshing {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+                Text("تحديث الأسعار")
+            }
+            .font(.subheadline.weight(.bold))
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background(Theme.brandGradient, in: Capsule())
+        }
+        .disabled(isRefreshing)
+    }
+
+    private var openButton: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 6) {
+                Text("فتح في المتجر")
+                Image(systemName: "arrow.up.left.square.fill")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(Theme.violet)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background(Theme.violet.opacity(0.10), in: Capsule())
+        }
+    }
+}
+
+private struct DeltaBadgeView: View {
+    let delta: Double
+
+    var body: some View {
+        if abs(delta) < 0.5 {
+            Label("السعر ثابت منذ آخر تحديث", systemImage: "equal.circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.secondaryText)
+        } else if delta < 0 {
+            Label("انخفض \(PriceFormat.sar(abs(delta)))", systemImage: "arrow.down.circle.fill")
+                .font(.caption.weight(.bold))
+                .foregroundColor(Theme.green)
+        } else {
+            Label("ارتفع \(PriceFormat.sar(delta))", systemImage: "arrow.up.circle.fill")
+                .font(.caption.weight(.bold))
+                .foregroundColor(Theme.red)
+        }
+    }
 }

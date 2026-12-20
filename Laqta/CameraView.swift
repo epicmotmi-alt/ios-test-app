@@ -229,15 +229,7 @@ struct CropView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 16) {
-                VStack(spacing: 4) {
-                    Text("حدّد المنتج")
-                        .font(.title3.bold())
-                        .foregroundColor(.white)
-                    Text("اسحب الإطار لتحريكه، واسحب الزاوية لتغيير حجمه")
-                        .font(.subheadline)
-                        .foregroundColor(.white.opacity(0.7))
-                }
-                .padding(.top, 12)
+                cropHeader
 
                 GeometryReader { geo in
                     let displayed = displayedRect(in: geo.size)
@@ -247,56 +239,55 @@ struct CropView: View {
                             .scaledToFit()
                             .frame(width: geo.size.width, height: geo.size.height)
 
-                        // Dim everything outside the crop rectangle.
-                        Path { path in
-                            path.addRect(CGRect(origin: .zero, size: geo.size))
-                            path.addRect(cropRect(in: displayed))
-                        }
-                        .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
-                        .allowsHitTesting(false)
+                        dimOverlay(size: geo.size, displayed: displayed)
 
                         cropBorder(displayed: displayed)
                         resizeHandle(displayed: displayed)
                     }
                 }
 
-                HStack(spacing: 12) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("إلغاء")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    Button {
-                        onUseFullImage()
-                    } label: {
-                        Text("الصورة كاملة")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    Button {
-                        Haptics.success()
-                        onConfirm(croppedImage())
-                    } label: {
-                        Text("قص وابحث")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Theme.brandGradient, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                actionButtons
             }
         }
+    }
+
+    private var cropHeader: some View {
+        VStack(spacing: 4) {
+            Text("حدّد المنتج")
+                .font(.title3.bold())
+                .foregroundColor(.white)
+            Text("اسحب الإطار لتحريكه، واسحب الزاوية لتغيير حجمه")
+                .font(.subheadline)
+                .foregroundColor(.white.opacity(0.7))
+        }
+        .padding(.top, 12)
+    }
+
+    private func dimOverlay(size: CGSize, displayed: CGRect) -> some View {
+        // Dim everything outside the crop rectangle.
+        Path { path in
+            path.addRect(CGRect(origin: .zero, size: size))
+            path.addRect(cropRect(in: displayed))
+        }
+        .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+        .allowsHitTesting(false)
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 12) {
+            CropActionButton(title: "إلغاء", isPrimary: false) {
+                dismiss()
+            }
+            CropActionButton(title: "الصورة كاملة", isPrimary: false) {
+                onUseFullImage()
+            }
+            CropActionButton(title: "قص وابحث", isPrimary: true) {
+                Haptics.success()
+                onConfirm(croppedImage())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
     }
 
     private func displayedRect(in size: CGSize) -> CGRect {
@@ -379,6 +370,32 @@ struct CropView: View {
                                height: crop.height * pixelHeight)
         guard let cropped = cgImage.cropping(to: pixelRect) else { return upright }
         return UIImage(cgImage: cropped, scale: upright.scale, orientation: .up)
+    }
+}
+
+private struct CropActionButton: View {
+    let title: String
+    let isPrimary: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            label
+        }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        let text = Text(title)
+            .font(.headline)
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+        if isPrimary {
+            text.background(Theme.brandGradient, in: RoundedRectangle(cornerRadius: 14))
+        } else {
+            text.background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
+        }
     }
 }
 
@@ -492,112 +509,50 @@ struct LensSearchView: View {
 
     private var bottomControls: some View {
         VStack(spacing: 16) {
-            HStack(spacing: 10) {
-                TextField("أو ابحث بالاسم… مثال: Sony WH-1000XM5", text: $manualQuery)
-                    .textFieldStyle(.plain)
-                    .foregroundColor(.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-                    .submitLabel(.search)
-                    .onSubmit { submitManual() }
-                Button(action: submitManual) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(width: 48, height: 48)
-                        .background(Theme.brandGradient, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .disabled(manualQuery.trimmingCharacters(in: .whitespaces).isEmpty)
-                .opacity(manualQuery.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
-            }
-
-            HStack(spacing: 36) {
-                controlButton(icon: "photo.on.rectangle", label: "المكتبة") {
-                    Haptics.tap()
-                    showPicker = true
-                }
-                Button {
-                    camera.capturePhoto()
-                } label: {
-                    ZStack {
-                        Circle().stroke(Color.white, lineWidth: 4).frame(width: 78, height: 78)
-                        Circle().fill(Theme.brandGradient).frame(width: 64, height: 64)
-                        Image(systemName: "camera.fill")
-                            .font(.title3)
-                            .foregroundColor(.white)
-                    }
-                }
-                .disabled(!camera.hasCamera || camera.permissionDenied)
-                .opacity(camera.hasCamera && !camera.permissionDenied ? 1 : 0.4)
-
-                controlButton(icon: camera.torchOn ? "bolt.fill" : "bolt.slash.fill",
-                              label: "الفلاش") {
-                    camera.toggleTorch()
-                }
-            }
+            ManualSearchBar(query: $manualQuery, onSubmit: submitManual)
+            captureRow
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 24)
     }
 
-    private func controlButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundColor(.white)
-                    .frame(width: 54, height: 54)
-                    .background(Color.white.opacity(0.18), in: Circle())
-                Text(label)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white.opacity(0.9))
+    private var captureRow: some View {
+        HStack(spacing: 36) {
+            CameraControlButton(icon: "photo.on.rectangle", label: "المكتبة") {
+                Haptics.tap()
+                showPicker = true
+            }
+            CaptureButton(enabled: camera.hasCamera && !camera.permissionDenied) {
+                camera.capturePhoto()
+            }
+            CameraControlButton(icon: camera.torchOn ? "bolt.fill" : "bolt.slash.fill",
+                                label: "الفلاش") {
+                camera.toggleTorch()
             }
         }
     }
 
     private var deniedState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "camera.fill.badge.ellipsis")
-                .font(.system(size: 52))
-                .foregroundColor(.white.opacity(0.85))
-            Text("الكاميرا غير مفعّلة")
-                .font(.title3.bold())
-                .foregroundColor(.white)
-            Text("فعّل إذن الكاميرا من الإعدادات لتصوير المنتجات ومسح الباركود، أو استخدم البحث بالاسم أو مكتبة الصور.")
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
-                .foregroundColor(.white.opacity(0.75))
-                .padding(.horizontal, 36)
-            Button {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
-            } label: {
-                Text("فتح الإعدادات")
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 26)
-                    .padding(.vertical, 12)
-                    .background(Theme.brandGradient, in: Capsule())
+        CameraMessageView(
+            icon: "camera.fill.badge.ellipsis",
+            title: "الكاميرا غير مفعّلة",
+            message: "فعّل إذن الكاميرا من الإعدادات لتصوير المنتجات ومسح الباركود، أو استخدم البحث بالاسم أو مكتبة الصور.",
+            buttonTitle: "فتح الإعدادات"
+        ) {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
             }
         }
-        .padding(.bottom, 140)
     }
 
     private var noCameraState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "camera.viewfinder")
-                .font(.system(size: 52))
-                .foregroundColor(.white.opacity(0.85))
-            Text("لا توجد كاميرا متاحة")
-                .font(.title3.bold())
-                .foregroundColor(.white)
-            Text("اختر صورة من المكتبة أو ابحث بالاسم لمقارنة الأسعار.")
-                .font(.subheadline)
-                .foregroundColor(.white.opacity(0.75))
-        }
-        .padding(.bottom, 140)
+        CameraMessageView(
+            icon: "camera.viewfinder",
+            title: "لا توجد كاميرا متاحة",
+            message: "اختر صورة من المكتبة أو ابحث بالاسم لمقارنة الأسعار.",
+            buttonTitle: nil,
+            buttonAction: nil
+        )
     }
 
     private func submitManual() {
@@ -611,5 +566,122 @@ struct LensSearchView: View {
         session.start(image: image, barcode: barcode, textQuery: text,
                       config: settings.makeConfig(), history: history)
         showResults = true
+    }
+}
+
+// MARK: - Lens search components
+
+private struct ManualSearchBar: View {
+    @Binding var query: String
+    var onSubmit: () -> Void
+
+    private var isEmpty: Bool {
+        query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            TextField("أو ابحث بالاسم… مثال: Sony WH-1000XM5", text: $query)
+                .textFieldStyle(.plain)
+                .foregroundColor(.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .submitLabel(.search)
+                .onSubmit(onSubmit)
+            searchButton
+        }
+    }
+
+    private var searchButton: some View {
+        Button(action: onSubmit) {
+            Image(systemName: "magnifyingglass")
+                .font(.headline)
+                .foregroundColor(.white)
+                .frame(width: 48, height: 48)
+                .background(Theme.brandGradient, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .disabled(isEmpty)
+        .opacity(isEmpty ? 0.5 : 1)
+    }
+}
+
+private struct CaptureButton: View {
+    let enabled: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().stroke(Color.white, lineWidth: 4).frame(width: 78, height: 78)
+                Circle().fill(Theme.brandGradient).frame(width: 64, height: 64)
+                Image(systemName: "camera.fill")
+                    .font(.title3)
+                    .foregroundColor(.white)
+            }
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+    }
+}
+
+private struct CameraControlButton: View {
+    let icon: String
+    let label: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundColor(.white)
+                    .frame(width: 54, height: 54)
+                    .background(Color.white.opacity(0.18), in: Circle())
+                Text(label)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.9))
+            }
+        }
+    }
+}
+
+private struct CameraMessageView: View {
+    let icon: String
+    let title: String
+    let message: String
+    let buttonTitle: String?
+    var buttonAction: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 52))
+                .foregroundColor(.white.opacity(0.85))
+            Text(title)
+                .font(.title3.bold())
+                .foregroundColor(.white)
+            Text(message)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundColor(.white.opacity(0.75))
+                .padding(.horizontal, 36)
+            actionButton
+        }
+        .padding(.bottom, 140)
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let buttonTitle, let buttonAction {
+            Button(action: buttonAction) {
+                Text(buttonTitle)
+                    .font(.headline)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 12)
+                    .background(Theme.brandGradient, in: Capsule())
+            }
+        }
     }
 }

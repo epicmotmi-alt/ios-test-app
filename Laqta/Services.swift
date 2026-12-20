@@ -357,20 +357,23 @@ enum ShoppingService {
             return collected
         }
 
-        var all: [ProductListing] = []
-        var seen = Set<String>()
-        for batch in results {
-            for listing in batch.listings {
-                let key = listing.link.lowercased().isEmpty
-                    ? listing.title.lowercased() + listing.store.rawValue
-                    : listing.link.lowercased()
-                if seen.insert(key).inserted { all.append(listing) }
-            }
-        }
+        let all = deduplicated(results.flatMap { $0.listings })
         if all.isEmpty, let firstError = results.compactMap({ $0.errorMessage }).first {
             throw LaqtaError.badResponse(firstError)
         }
         return all.sorted { ($0.priceSAR ?? .infinity) < ($1.priceSAR ?? .infinity) }
+    }
+
+    private static func deduplicated(_ listings: [ProductListing]) -> [ProductListing] {
+        var seen = Set<String>()
+        var unique: [ProductListing] = []
+        for listing in listings {
+            let key = listing.link.lowercased().isEmpty
+                ? listing.title.lowercased() + listing.store.rawValue
+                : listing.link.lowercased()
+            if seen.insert(key).inserted { unique.append(listing) }
+        }
+        return unique
     }
 
     private static func searchOnce(query: String, config: SearchConfig, baseQuery: String) async throws -> [ProductListing] {
@@ -401,14 +404,7 @@ enum ShoppingService {
             let link = (item["link"] as? String) ?? (item["product_link"] as? String) ?? ""
             let source = (item["source"] as? String) ?? ""
             let store = Store.detect(link: link, source: source)
-            let priceText = item["price"] as? String
-            var priceSAR: Double? = nil
-            if let extracted = (item["extracted_price"] as? NSNumber)?.doubleValue, extracted > 0 {
-                let currency = priceText.map { PriceParser.detectCurrency(in: $0) } ?? "SAR"
-                priceSAR = await CurrencyService.convertToSAR(amount: extracted, currency: currency)
-            } else if let priceText, let parsed = PriceParser.parse(priceText) {
-                priceSAR = await CurrencyService.convertToSAR(amount: parsed.amount, currency: parsed.currency)
-            }
+            let priceSAR = await serpApiPriceSAR(item: item)
             if store == .other && priceSAR == nil { continue }
             listings.append(ProductListing(
                 title: title, store: store, priceSAR: priceSAR, link: link,
@@ -419,6 +415,18 @@ enum ShoppingService {
             ))
         }
         return listings
+    }
+
+    private static func serpApiPriceSAR(item: [String: Any]) async -> Double? {
+        let priceText = item["price"] as? String
+        if let extracted = (item["extracted_price"] as? NSNumber)?.doubleValue, extracted > 0 {
+            let currency = priceText.map { PriceParser.detectCurrency(in: $0) } ?? "SAR"
+            return await CurrencyService.convertToSAR(amount: extracted, currency: currency)
+        }
+        if let priceText, let parsed = PriceParser.parse(priceText) {
+            return await CurrencyService.convertToSAR(amount: parsed.amount, currency: parsed.currency)
+        }
+        return nil
     }
 
     private static func serper(query: String, config: SearchConfig, baseQuery: String) async throws -> [ProductListing] {
@@ -441,10 +449,7 @@ enum ShoppingService {
             let link = (item["link"] as? String) ?? ""
             let source = (item["source"] as? String) ?? ""
             let store = Store.detect(link: link, source: source)
-            var priceSAR: Double? = nil
-            if let priceText = item["price"] as? String, let parsed = PriceParser.parse(priceText) {
-                priceSAR = await CurrencyService.convertToSAR(amount: parsed.amount, currency: parsed.currency)
-            }
+            let priceSAR = await parsedPriceSAR(priceText: item["price"] as? String)
             if store == .other && priceSAR == nil { continue }
             listings.append(ProductListing(
                 title: title, store: store, priceSAR: priceSAR, link: link,
@@ -455,6 +460,11 @@ enum ShoppingService {
             ))
         }
         return listings
+    }
+
+    private static func parsedPriceSAR(priceText: String?) async -> Double? {
+        guard let priceText, let parsed = PriceParser.parse(priceText) else { return nil }
+        return await CurrencyService.convertToSAR(amount: parsed.amount, currency: parsed.currency)
     }
 
     private static func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -528,75 +538,94 @@ enum DemoService {
         .sorted { ($0.priceSAR ?? .infinity) < ($1.priceSAR ?? .infinity) }
     }
 
+    private static let sonyHeadphones: DemoProduct = DemoProduct(
+            detected: DetectedProduct(
+                nameEN: "Sony WH-1000XM5 Wireless Noise Cancelling Headphones",
+                nameAR: "سماعات سوني WH-1000XM5 اللاسلكية بخاصية إلغاء الضوضاء",
+                brand: "Sony", model: "WH-1000XM5", category: "سماعات",
+                attributes: ["إلغاء ضوضاء", "بلوتوث", "30 ساعة بطارية"], confidence: 0.96),
+            prices: [.amazon: 1249, .noon: 1299, .shein: 1399, .aliexpress: 1085, .trendyol: 1175, .temu: 1149],
+            ratings: [.amazon: 4.8, .noon: 4.7, .shein: 4.2, .aliexpress: 4.6, .trendyol: 4.5, .temu: 4.3]
+        )
+
+    private static let appleWatch: DemoProduct = DemoProduct(
+            detected: DetectedProduct(
+                nameEN: "Apple Watch Series 9 GPS 45mm",
+                nameAR: "ساعة آبل واتش سيريس 9 مقاس 45مم",
+                brand: "Apple", model: "Watch Series 9", category: "ساعات ذكية",
+                attributes: ["GPS", "45مم", "مقاومة للماء"], confidence: 0.94),
+            prices: [.amazon: 1599, .noon: 1649, .shein: 1799, .aliexpress: 1420, .trendyol: 1510, .temu: 1485],
+            ratings: [.amazon: 4.9, .noon: 4.8, .shein: 4.1, .aliexpress: 4.5, .trendyol: 4.4, .temu: 4.2]
+        )
+
+    private static let nikeSneakers: DemoProduct = DemoProduct(
+            detected: DetectedProduct(
+                nameEN: "Nike Air Force 1 '07 White Sneakers",
+                nameAR: "حذاء نايكي إير فورس 1 الأبيض",
+                brand: "Nike", model: "Air Force 1 '07", category: "أحذية",
+                attributes: ["جلد", "أبيض", "رياضي"], confidence: 0.92),
+            prices: [.amazon: 449, .noon: 479, .shein: 329, .aliexpress: 285, .trendyol: 365, .temu: 299],
+            ratings: [.amazon: 4.7, .noon: 4.6, .shein: 4.3, .aliexpress: 4.4, .trendyol: 4.5, .temu: 4.1]
+        )
+
+    private static let iPhone: DemoProduct = DemoProduct(
+            detected: DetectedProduct(
+                nameEN: "iPhone 15 Pro 256GB Titanium",
+                nameAR: "آيفون 15 برو 256 جيجا تيتانيوم",
+                brand: "Apple", model: "iPhone 15 Pro", category: "جوالات",
+                attributes: ["256 جيجا", "تيتانيوم", "5G"], confidence: 0.95),
+            prices: [.amazon: 4599, .noon: 4649, .shein: 4999, .aliexpress: 4380, .trendyol: 4490, .temu: 4449],
+            ratings: [.amazon: 4.9, .noon: 4.8, .shein: 4.0, .aliexpress: 4.6, .trendyol: 4.5, .temu: 4.2]
+        )
+
+    private static let diorPerfume: DemoProduct = DemoProduct(
+            detected: DetectedProduct(
+                nameEN: "Dior Sauvage Eau de Parfum 100ml",
+                nameAR: "عطر ديور سوفاج 100 مل",
+                brand: "Dior", model: "Sauvage EDP", category: "عطور",
+                attributes: ["100 مل", "رجالي", "ثبات عالٍ"], confidence: 0.91),
+            prices: [.amazon: 585, .noon: 615, .shein: 499, .aliexpress: 420, .trendyol: 465, .temu: 445],
+            ratings: [.amazon: 4.8, .noon: 4.7, .shein: 4.4, .aliexpress: 4.3, .trendyol: 4.6, .temu: 4.2]
+        )
+
     private static func pick(query: String, isBarcode: Bool) -> DemoProduct {
         let q = query.lowercased()
         if isBarcode || q.contains("sony") || q.contains("سماع") || q.contains("headphone") || q.contains("xm5") {
-            return DemoProduct(
-                detected: DetectedProduct(
-                    nameEN: "Sony WH-1000XM5 Wireless Noise Cancelling Headphones",
-                    nameAR: "سماعات سوني WH-1000XM5 اللاسلكية بخاصية إلغاء الضوضاء",
-                    brand: "Sony", model: "WH-1000XM5", category: "سماعات",
-                    attributes: ["إلغاء ضوضاء", "بلوتوث", "30 ساعة بطارية"], confidence: 0.96),
-                prices: [.amazon: 1249, .noon: 1299, .shein: 1399, .aliexpress: 1085, .trendyol: 1175, .temu: 1149],
-                ratings: [.amazon: 4.8, .noon: 4.7, .shein: 4.2, .aliexpress: 4.6, .trendyol: 4.5, .temu: 4.3]
-            )
+            return sonyHeadphones
         }
         if q.contains("watch") || q.contains("ساعة") || q.contains("ساعه") {
-            return DemoProduct(
-                detected: DetectedProduct(
-                    nameEN: "Apple Watch Series 9 GPS 45mm",
-                    nameAR: "ساعة آبل واتش سيريس 9 مقاس 45مم",
-                    brand: "Apple", model: "Watch Series 9", category: "ساعات ذكية",
-                    attributes: ["GPS", "45مم", "مقاومة للماء"], confidence: 0.94),
-                prices: [.amazon: 1599, .noon: 1649, .shein: 1799, .aliexpress: 1420, .trendyol: 1510, .temu: 1485],
-                ratings: [.amazon: 4.9, .noon: 4.8, .shein: 4.1, .aliexpress: 4.5, .trendyol: 4.4, .temu: 4.2]
-            )
+            return appleWatch
         }
         if q.contains("nike") || q.contains("حذاء") || q.contains("shoe") || q.contains("sneaker") {
-            return DemoProduct(
-                detected: DetectedProduct(
-                    nameEN: "Nike Air Force 1 '07 White Sneakers",
-                    nameAR: "حذاء نايكي إير فورس 1 الأبيض",
-                    brand: "Nike", model: "Air Force 1 '07", category: "أحذية",
-                    attributes: ["جلد", "أبيض", "رياضي"], confidence: 0.92),
-                prices: [.amazon: 449, .noon: 479, .shein: 329, .aliexpress: 285, .trendyol: 365, .temu: 299],
-                ratings: [.amazon: 4.7, .noon: 4.6, .shein: 4.3, .aliexpress: 4.4, .trendyol: 4.5, .temu: 4.1]
-            )
+            return nikeSneakers
         }
         if q.contains("iphone") || q.contains("آيفون") || q.contains("ايفون") || q.contains("جوال") {
-            return DemoProduct(
-                detected: DetectedProduct(
-                    nameEN: "iPhone 15 Pro 256GB Titanium",
-                    nameAR: "آيفون 15 برو 256 جيجا تيتانيوم",
-                    brand: "Apple", model: "iPhone 15 Pro", category: "جوالات",
-                    attributes: ["256 جيجا", "تيتانيوم", "5G"], confidence: 0.95),
-                prices: [.amazon: 4599, .noon: 4649, .shein: 4999, .aliexpress: 4380, .trendyol: 4490, .temu: 4449],
-                ratings: [.amazon: 4.9, .noon: 4.8, .shein: 4.0, .aliexpress: 4.6, .trendyol: 4.5, .temu: 4.2]
-            )
+            return iPhone
         }
         if q.contains("perfume") || q.contains("عطر") {
-            return DemoProduct(
-                detected: DetectedProduct(
-                    nameEN: "Dior Sauvage Eau de Parfum 100ml",
-                    nameAR: "عطر ديور سوفاج 100 مل",
-                    brand: "Dior", model: "Sauvage EDP", category: "عطور",
-                    attributes: ["100 مل", "رجالي", "ثبات عالٍ"], confidence: 0.91),
-                prices: [.amazon: 585, .noon: 615, .shein: 499, .aliexpress: 420, .trendyol: 465, .temu: 445],
-                ratings: [.amazon: 4.8, .noon: 4.7, .shein: 4.4, .aliexpress: 4.3, .trendyol: 4.6, .temu: 4.2]
-            )
+            return diorPerfume
         }
+        return genericProduct(query: query)
+    }
+
+    private static func genericProduct(query: String) -> DemoProduct {
         // Generic demo product built around whatever was searched.
         let title = query.isEmpty ? "منتج تجريبي" : query
         let base = Double(149 + (stableHash(title) % 750))
-        return DemoProduct(
-            detected: DetectedProduct(
-                nameEN: title, nameAR: title, brand: "", model: "",
-                category: "منتجات عامة", attributes: ["وضع تجريبي"], confidence: 0.85),
-            prices: [.amazon: base, .noon: base * 1.04, .shein: base * 0.88,
-                     .aliexpress: base * 0.79, .trendyol: base * 0.93, .temu: base * 0.84],
-            ratings: [.amazon: 4.6, .noon: 4.5, .shein: 4.2, .aliexpress: 4.4, .trendyol: 4.3, .temu: 4.1]
-        )
+        let prices: [Store: Double] = [
+            .amazon: base, .noon: base * 1.04, .shein: base * 0.88,
+            .aliexpress: base * 0.79, .trendyol: base * 0.93, .temu: base * 0.84
+        ]
+        let ratings: [Store: Double] = [
+            .amazon: 4.6, .noon: 4.5, .shein: 4.2,
+            .aliexpress: 4.4, .trendyol: 4.3, .temu: 4.1
+        ]
+        let detected = DetectedProduct(
+            nameEN: title, nameAR: title, brand: "", model: "",
+            category: "منتجات عامة", attributes: ["وضع تجريبي"], confidence: 0.85)
+        return DemoProduct(detected: detected, prices: prices, ratings: ratings)
     }
+
 }
 
 // MARK: - Orchestrator

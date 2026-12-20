@@ -16,15 +16,7 @@ struct HistorySettingsView: View {
         NavigationStack {
             ZStack {
                 Theme.background.ignoresSafeArea()
-                List {
-                    historySection
-                    demoSection
-                    apiSection
-                    appearanceSection
-                    aboutSection
-                }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
+                settingsList
             }
             .navigationTitle("السجل والإعدادات")
             .sheet(isPresented: $showResults) {
@@ -46,69 +38,100 @@ struct HistorySettingsView: View {
         }
     }
 
-    // MARK: - History
+    private var settingsList: some View {
+        List {
+            HistorySectionView(
+                entries: history.entries,
+                onSelect: selectHistoryEntry,
+                onDelete: { entry in history.remove(entry) },
+                onClearAll: { confirmClearHistory = true }
+            )
+            DemoModeSectionView(settings: settings)
+            APISettingsSectionView(
+                settings: settings,
+                visionKey: $visionKey,
+                searchKey: $searchKey,
+                keysSaved: $keysSaved
+            )
+            AppearanceSectionView(settings: settings)
+            AboutSectionView()
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
 
-    private var historySection: some View {
+    private func selectHistoryEntry(_ entry: HistoryEntry) {
+        Haptics.tap()
+        session.start(image: nil, barcode: nil, textQuery: entry.query,
+                      config: settings.makeConfig(), history: history)
+        showResults = true
+    }
+}
+
+// MARK: - History section
+
+private struct HistorySectionView: View {
+    let entries: [HistoryEntry]
+    var onSelect: (HistoryEntry) -> Void
+    var onDelete: (HistoryEntry) -> Void
+    var onClearAll: () -> Void
+
+    var body: some View {
         Section {
-            if history.entries.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .foregroundColor(Theme.secondaryText)
-                    Text("لا توجد عمليات بحث سابقة بعد. صوّر منتجًا وستظهر نتيجته هنا.")
-                        .font(.subheadline)
-                        .foregroundColor(Theme.secondaryText)
-                }
+            if entries.isEmpty {
+                emptyRow
             } else {
-                ForEach(history.entries) { entry in
-                    historyRow(entry: entry)
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                history.remove(entry)
-                            } label: {
-                                Label("حذف", systemImage: "trash")
-                            }
-                        }
-                }
-                Button(role: .destructive) {
-                    confirmClearHistory = true
-                } label: {
-                    Label("مسح السجل بالكامل", systemImage: "trash")
-                }
+                entryRows
+                clearButton
             }
         } header: {
             Text("سجل البحث")
         }
     }
 
-    private func historyRow(entry: HistoryEntry) -> some View {
-        Button {
-            Haptics.tap()
-            session.start(image: nil, barcode: nil, textQuery: entry.query,
-                          config: settings.makeConfig(), history: history)
-            showResults = true
-        } label: {
-            HStack(spacing: 12) {
-                historyThumbnail(entry: entry)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    HStack(spacing: 8) {
-                        if let price = entry.lowestPriceSAR {
-                            Text(PriceFormat.sar(price))
-                                .font(.caption.weight(.bold))
-                                .foregroundColor(Theme.green)
-                        }
-                        if let store = entry.store {
-                            StoreBadge(store: store)
-                        }
-                        Text(entry.date, style: .date)
-                            .font(.caption2)
-                            .foregroundColor(Theme.secondaryText)
-                    }
+    private var emptyRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath")
+                .foregroundColor(Theme.secondaryText)
+            Text("لا توجد عمليات بحث سابقة بعد. صوّر منتجًا وستظهر نتيجته هنا.")
+                .font(.subheadline)
+                .foregroundColor(Theme.secondaryText)
+        }
+    }
+
+    private var entryRows: some View {
+        ForEach(entries) { entry in
+            HistoryRowView(entry: entry) {
+                onSelect(entry)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    onDelete(entry)
+                } label: {
+                    Label("حذف", systemImage: "trash")
                 }
+            }
+        }
+    }
+
+    private var clearButton: some View {
+        Button(role: .destructive) {
+            onClearAll()
+        } label: {
+            Label("مسح السجل بالكامل", systemImage: "trash")
+        }
+    }
+}
+
+private struct HistoryRowView: View {
+    let entry: HistoryEntry
+    var onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                HistoryThumbnailView(entry: entry)
+                details
                 Spacer()
                 Image(systemName: "chevron.left")
                     .font(.caption.weight(.semibold))
@@ -117,37 +140,69 @@ struct HistorySettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private func historyThumbnail(entry: HistoryEntry) -> some View {
-        if let data = entry.thumbnailData, let image = UIImage(data: data) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        } else {
-            ZStack {
-                Theme.brandGradient.opacity(0.85)
-                Image(systemName: "camera.viewfinder")
-                    .foregroundColor(.white)
-            }
-            .frame(width: 52, height: 52)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(entry.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            metaRow
         }
     }
 
-    // MARK: - Demo mode
+    private var metaRow: some View {
+        HStack(spacing: 8) {
+            if let price = entry.lowestPriceSAR {
+                Text(PriceFormat.sar(price))
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(Theme.green)
+            }
+            if let store = entry.store {
+                StoreBadge(store: store)
+            }
+            Text(entry.date, style: .date)
+                .font(.caption2)
+                .foregroundColor(Theme.secondaryText)
+        }
+    }
+}
 
-    private var demoSection: some View {
+private struct HistoryThumbnailView: View {
+    let entry: HistoryEntry
+
+    var body: some View {
+        Group {
+            if let data = entry.thumbnailData, let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: 52, height: 52)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Theme.brandGradient.opacity(0.85)
+            Image(systemName: "camera.viewfinder")
+                .foregroundColor(.white)
+        }
+    }
+}
+
+// MARK: - Demo mode section
+
+private struct DemoModeSectionView: View {
+    @ObservedObject var settings: SettingsStore
+
+    var body: some View {
         Section {
             Toggle(isOn: $settings.demoMode) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("الوضع التجريبي", systemImage: "sparkles")
-                        .font(.body.weight(.semibold))
-                    Text("نتائج جاهزة من المتاجر الستة لتجربة التطبيق فورًا دون مفاتيح API.")
-                        .font(.caption)
-                        .foregroundColor(Theme.secondaryText)
-                }
+                label
             }
             .tint(Theme.pink)
         } header: {
@@ -155,57 +210,33 @@ struct HistorySettingsView: View {
         }
     }
 
-    // MARK: - API settings
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label("الوضع التجريبي", systemImage: "sparkles")
+                .font(.body.weight(.semibold))
+            Text("نتائج جاهزة من المتاجر الستة لتجربة التطبيق فورًا دون مفاتيح API.")
+                .font(.caption)
+                .foregroundColor(Theme.secondaryText)
+        }
+    }
+}
 
-    private var apiSection: some View {
+// MARK: - API settings section
+
+private struct APISettingsSectionView: View {
+    @ObservedObject var settings: SettingsStore
+    @Binding var visionKey: String
+    @Binding var searchKey: String
+    @Binding var keysSaved: Bool
+
+    var body: some View {
         Section {
-            Picker("مزود التعرف البصري", selection: $settings.visionProvider) {
-                ForEach(VisionProvider.allCases) { provider in
-                    Text(provider.rawValue).tag(provider)
-                }
-            }
-            HStack {
-                Label("النموذج", systemImage: "cpu")
-                Spacer()
-                TextField(settings.visionProvider.defaultModel, text: $settings.visionModel)
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .environment(\.layoutDirection, .leftToRight)
-            }
-            SecureField("مفتاح Vision API", text: $visionKey)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .environment(\.layoutDirection, .leftToRight)
-
-            Picker("مزود بحث الأسعار", selection: $settings.searchProvider) {
-                ForEach(SearchProvider.allCases) { provider in
-                    Text(provider.rawValue).tag(provider)
-                }
-            }
-            SecureField("مفتاح بحث الأسعار", text: $searchKey)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .environment(\.layoutDirection, .leftToRight)
-
-            Button {
-                Keychain.save(visionKey, account: Keychain.visionKeyAccount)
-                Keychain.save(searchKey, account: Keychain.searchKeyAccount)
-                keysSaved = true
-                Haptics.success()
-            } label: {
-                HStack {
-                    Label("حفظ المفاتيح في Keychain", systemImage: "lock.shield.fill")
-                        .font(.body.weight(.semibold))
-                    Spacer()
-                    if keysSaved {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(Theme.green)
-                    }
-                }
-            }
-            .onChange(of: visionKey) { _ in keysSaved = false }
-            .onChange(of: searchKey) { _ in keysSaved = false }
+            visionProviderPicker
+            visionModelRow
+            APIKeyField(title: "مفتاح Vision API", key: $visionKey)
+            searchProviderPicker
+            APIKeyField(title: "مفتاح بحث الأسعار", key: $searchKey)
+            saveButton
         } header: {
             Text("مفاتيح API")
         } footer: {
@@ -213,9 +244,78 @@ struct HistorySettingsView: View {
         }
     }
 
-    // MARK: - Appearance & about
+    private var visionProviderPicker: some View {
+        Picker("مزود التعرف البصري", selection: $settings.visionProvider) {
+            ForEach(VisionProvider.allCases) { provider in
+                Text(provider.rawValue).tag(provider)
+            }
+        }
+    }
 
-    private var appearanceSection: some View {
+    private var visionModelRow: some View {
+        HStack {
+            Label("النموذج", systemImage: "cpu")
+            Spacer()
+            TextField(settings.visionProvider.defaultModel, text: $settings.visionModel)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .environment(\.layoutDirection, .leftToRight)
+        }
+    }
+
+    private var searchProviderPicker: some View {
+        Picker("مزود بحث الأسعار", selection: $settings.searchProvider) {
+            ForEach(SearchProvider.allCases) { provider in
+                Text(provider.rawValue).tag(provider)
+            }
+        }
+    }
+
+    private var saveButton: some View {
+        Button {
+            Keychain.save(visionKey, account: Keychain.visionKeyAccount)
+            Keychain.save(searchKey, account: Keychain.searchKeyAccount)
+            keysSaved = true
+            Haptics.success()
+        } label: {
+            saveButtonLabel
+        }
+        .onChange(of: visionKey) { _ in keysSaved = false }
+        .onChange(of: searchKey) { _ in keysSaved = false }
+    }
+
+    private var saveButtonLabel: some View {
+        HStack {
+            Label("حفظ المفاتيح في Keychain", systemImage: "lock.shield.fill")
+                .font(.body.weight(.semibold))
+            Spacer()
+            if keysSaved {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundColor(Theme.green)
+            }
+        }
+    }
+}
+
+private struct APIKeyField: View {
+    let title: String
+    @Binding var key: String
+
+    var body: some View {
+        SecureField(title, text: $key)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+// MARK: - Appearance & about sections
+
+private struct AppearanceSectionView: View {
+    @ObservedObject var settings: SettingsStore
+
+    var body: some View {
         Section {
             Picker("المظهر", selection: $settings.appearance) {
                 ForEach(AppearanceMode.allCases) { mode in
@@ -227,8 +327,10 @@ struct HistorySettingsView: View {
             Text("المظهر")
         }
     }
+}
 
-    private var aboutSection: some View {
+private struct AboutSectionView: View {
+    var body: some View {
         Section {
             HStack {
                 Label("لقطة", systemImage: "camera.viewfinder")
