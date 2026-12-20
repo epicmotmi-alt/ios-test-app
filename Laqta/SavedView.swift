@@ -1,0 +1,198 @@
+import SwiftUI
+
+struct SavedView: View {
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var saved: SavedStore
+
+    @State private var refreshingIDs: Set<UUID> = []
+    /// Price change after the last refresh, keyed by saved item id.
+    @State private var deltas: [UUID: Double] = [:]
+    @State private var refreshError: String?
+    @State private var safariItem: SavedSafariItem?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                if saved.items.isEmpty {
+                    emptyState
+                } else {
+                    List {
+                        ForEach(saved.items) { item in
+                            savedCard(item: item)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) {
+                                        saved.remove(item)
+                                    } label: {
+                                        Label("حذف", systemImage: "trash")
+                                    }
+                                }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .navigationTitle("المحفوظات")
+            .sheet(item: $safariItem) { item in
+                SafariSheet(url: item.url).ignoresSafeArea()
+            }
+            .alert("تعذر تحديث الأسعار", isPresented: Binding(
+                get: { refreshError != nil },
+                set: { if !$0 { refreshError = nil } }
+            )) {
+                Button("حسنًا", role: .cancel) { refreshError = nil }
+            } message: {
+                Text(refreshError ?? "")
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "heart.text.square.fill")
+                .font(.system(size: 54))
+                .foregroundStyle(Theme.brandGradient)
+            Text("لا توجد منتجات محفوظة بعد")
+                .font(.title3.bold())
+            Text("ابحث عن منتج بالكاميرا ثم اضغط قلب الحفظ، وستجده هنا مع أقل سعر وجدناه لتتبّع تغيّره.")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundColor(Theme.secondaryText)
+                .padding(.horizontal, 36)
+        }
+        .padding()
+    }
+
+    private func savedCard(item: SavedProduct) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                ProductThumbnail(urlString: item.thumbnailURL, size: 72)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        StoreBadge(store: item.store)
+                        Text(item.savedAt, style: .date)
+                            .font(.caption2)
+                            .foregroundColor(Theme.secondaryText)
+                    }
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                    if let price = item.lowestPriceSAR {
+                        Text(PriceFormat.sar(price))
+                            .font(.title3.bold())
+                            .foregroundColor(Theme.green)
+                    } else {
+                        Text("السعر غير معروف")
+                            .font(.subheadline)
+                            .foregroundColor(Theme.secondaryText)
+                    }
+                    if let delta = deltas[item.id] {
+                        deltaBadge(delta: delta)
+                    }
+                }
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                Button {
+                    refresh(item: item)
+                } label: {
+                    HStack(spacing: 6) {
+                        if refreshingIDs.contains(item.id) {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Text("تحديث الأسعار")
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Theme.brandGradient, in: Capsule())
+                }
+                .disabled(refreshingIDs.contains(item.id))
+
+                Button {
+                    if let url = URL(string: item.link) {
+                        Haptics.tap()
+                        safariItem = SavedSafariItem(url: url)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("فتح في المتجر")
+                        Image(systemName: "arrow.up.left.square.fill")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.violet)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Theme.violet.opacity(0.10), in: Capsule())
+                }
+            }
+        }
+        .padding(14)
+        .laqtaCard()
+    }
+
+    @ViewBuilder
+    private func deltaBadge(delta: Double) -> some View {
+        if abs(delta) < 0.5 {
+            Label("السعر ثابت منذ آخر تحديث", systemImage: "equal.circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.secondaryText)
+        } else if delta < 0 {
+            Label("انخفض \(PriceFormat.sar(abs(delta)))", systemImage: "arrow.down.circle.fill")
+                .font(.caption.weight(.bold))
+                .foregroundColor(Theme.green)
+        } else {
+            Label("ارتفع \(PriceFormat.sar(delta))", systemImage: "arrow.up.circle.fill")
+                .font(.caption.weight(.bold))
+                .foregroundColor(Theme.red)
+        }
+    }
+
+    private func refresh(item: SavedProduct) {
+        guard !refreshingIDs.contains(item.id) else { return }
+        refreshingIDs.insert(item.id)
+        let oldPrice = item.lowestPriceSAR
+        let config = settings.makeConfig()
+        let seed = Int(Date().timeIntervalSince1970 / 60)
+        Task {
+            do {
+                let listings = try await SearchEngine.refreshListings(
+                    query: item.query, config: config, seed: seed)
+                let cheapest = listings
+                    .filter { $0.priceSAR != nil }
+                    .min { ($0.priceSAR ?? .infinity) < ($1.priceSAR ?? .infinity) }
+                await MainActor.run {
+                    refreshingIDs.remove(item.id)
+                    if let cheapest {
+                        saved.updatePrice(id: item.id, price: cheapest.priceSAR,
+                                          store: cheapest.store, link: cheapest.link)
+                        if let oldPrice, let newPrice = cheapest.priceSAR {
+                            deltas[item.id] = newPrice - oldPrice
+                        }
+                        Haptics.success()
+                    } else {
+                        refreshError = "لم نجد أسعارًا جديدة لهذا المنتج حاليًا."
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    refreshingIDs.remove(item.id)
+                    refreshError = error.localizedDescription
+                    Haptics.warning()
+                }
+            }
+        }
+    }
+}
+
+private struct SavedSafariItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
