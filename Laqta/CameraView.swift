@@ -53,12 +53,15 @@ final class CameraManager: NSObject, ObservableObject,
     }
 
     private func configureAndRun() {
+        // Read the @Published flag on the caller's (main) thread before
+        // hopping to the session queue.
+        let cameraAvailable = hasCamera
         sessionQueue.async { [weak self] in
             guard let self else { return }
             if !self.isConfigured {
                 self.configureSession()
             }
-            if self.hasCamera && !self.session.isRunning {
+            if cameraAvailable && !self.session.isRunning {
                 self.session.startRunning()
             }
             DispatchQueue.main.async { self.isRunning = self.session.isRunning }
@@ -176,7 +179,8 @@ struct CameraPreview: UIViewRepresentable {
 
 struct PhotoPicker: UIViewControllerRepresentable {
     var onPick: (UIImage) -> Void
-    @Environment(\.dismiss) private var dismiss
+    // Not private: the nested Coordinator calls parent.dismiss().
+    @Environment(\.dismiss) var dismiss
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()

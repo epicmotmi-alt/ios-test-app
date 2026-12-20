@@ -158,23 +158,26 @@ struct SavedView: View {
     private func refresh(item: SavedProduct) {
         guard !refreshingIDs.contains(item.id) else { return }
         refreshingIDs.insert(item.id)
+        // Capture plain values, not the whole model, into the task.
+        let itemID = item.id
+        let query = item.query
         let oldPrice = item.lowestPriceSAR
         let config = settings.makeConfig()
         let seed = Int(Date().timeIntervalSince1970 / 60)
         Task {
             do {
                 let listings = try await SearchEngine.refreshListings(
-                    query: item.query, config: config, seed: seed)
+                    query: query, config: config, seed: seed)
                 let cheapest = listings
                     .filter { $0.priceSAR != nil }
                     .min { ($0.priceSAR ?? .infinity) < ($1.priceSAR ?? .infinity) }
                 await MainActor.run {
-                    refreshingIDs.remove(item.id)
+                    refreshingIDs.remove(itemID)
                     if let cheapest {
-                        saved.updatePrice(id: item.id, price: cheapest.priceSAR,
+                        saved.updatePrice(id: itemID, price: cheapest.priceSAR,
                                           store: cheapest.store, link: cheapest.link)
                         if let oldPrice, let newPrice = cheapest.priceSAR {
-                            deltas[item.id] = newPrice - oldPrice
+                            deltas[itemID] = newPrice - oldPrice
                         }
                         Haptics.success()
                     } else {
@@ -183,7 +186,7 @@ struct SavedView: View {
                 }
             } catch {
                 await MainActor.run {
-                    refreshingIDs.remove(item.id)
+                    refreshingIDs.remove(itemID)
                     refreshError = error.localizedDescription
                     Haptics.warning()
                 }

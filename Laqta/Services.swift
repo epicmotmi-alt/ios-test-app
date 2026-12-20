@@ -221,14 +221,15 @@ enum VisionService {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let textPart: [String: Any] = ["text": prompt]
+        let imagePart: [String: Any] = [
+            "inline_data": ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]
+        ]
+        let content: [String: Any] = ["parts": [textPart, imagePart]]
+        let generationConfig: [String: Any] = ["responseMimeType": "application/json", "temperature": 0.1]
         let body: [String: Any] = [
-            "contents": [[
-                "parts": [
-                    ["text": prompt],
-                    ["inline_data": ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]]
-                ]
-            ]],
-            "generationConfig": ["responseMimeType": "application/json", "temperature": 0.1]
+            "contents": [content],
+            "generationConfig": generationConfig
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await perform(request)
@@ -251,17 +252,14 @@ enum VisionService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(config.visionKey)", forHTTPHeaderField: "Authorization")
         let dataURI = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+        let textPart: [String: Any] = ["type": "text", "text": prompt]
+        let imagePart: [String: Any] = ["type": "image_url", "image_url": ["url": dataURI]]
+        let message: [String: Any] = ["role": "user", "content": [textPart, imagePart]]
         let body: [String: Any] = [
             "model": config.visionModel,
             "temperature": 0.1,
             "response_format": ["type": "json_object"],
-            "messages": [[
-                "role": "user",
-                "content": [
-                    ["type": "text", "text": prompt],
-                    ["type": "image_url", "image_url": ["url": dataURI]]
-                ]
-            ]]
+            "messages": [message]
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await perform(request)
@@ -335,35 +333,41 @@ enum ShoppingService {
             queries.append("site:\(store.domain) \(query)")
         }
 
-        let results: [([ProductListing], String?)] = await withTaskGroup(
-            of: ([ProductListing], String?).self
+        // A named struct (not a tuple) as the child result: tuple results
+        // returned from do/catch arms are miscompiled at -O in Swift 6.3/6.4.
+        struct SearchBatch: Sendable {
+            let listings: [ProductListing]
+            let errorMessage: String?
+        }
+        let results: [SearchBatch] = await withTaskGroup(
+            of: SearchBatch.self
         ) { group in
             for singleQuery in queries {
                 group.addTask {
                     do {
                         let listings = try await searchOnce(query: singleQuery, config: config, baseQuery: query)
-                        return (listings, nil)
+                        return SearchBatch(listings: listings, errorMessage: nil)
                     } catch {
-                        return ([], error.localizedDescription)
+                        return SearchBatch(listings: [], errorMessage: error.localizedDescription)
                     }
                 }
             }
-            var collected: [([ProductListing], String?)] = []
+            var collected: [SearchBatch] = []
             for await result in group { collected.append(result) }
             return collected
         }
 
         var all: [ProductListing] = []
         var seen = Set<String>()
-        for (listings, _) in results {
-            for listing in listings {
+        for batch in results {
+            for listing in batch.listings {
                 let key = listing.link.lowercased().isEmpty
                     ? listing.title.lowercased() + listing.store.rawValue
                     : listing.link.lowercased()
                 if seen.insert(key).inserted { all.append(listing) }
             }
         }
-        if all.isEmpty, let firstError = results.compactMap({ $0.1 }).first {
+        if all.isEmpty, let firstError = results.compactMap({ $0.errorMessage }).first {
             throw LaqtaError.badResponse(firstError)
         }
         return all.sorted { ($0.priceSAR ?? .infinity) < ($1.priceSAR ?? .infinity) }

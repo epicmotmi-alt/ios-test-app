@@ -36,8 +36,8 @@ struct ResultsView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("إغلاق") { dismiss() }
                 }
-                if let outcome = session.outcome, outcome.cheapest != nil {
-                    ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .primaryAction) {
+                    if let outcome = session.outcome, outcome.cheapest != nil {
                         Button {
                             toggleSave(outcome: outcome)
                         } label: {
