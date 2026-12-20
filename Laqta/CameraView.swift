@@ -457,7 +457,10 @@ struct LensSearchView: View {
         }
         .onAppear {
             camera.onPhoto = { image in
-                pendingImage = PendingImage(image: Self.normalized(image))
+                // Go straight to search with the full photo. The crop
+                // screen rendered black on device across three layouts,
+                // so it is bypassed until it can be debugged on hardware.
+                startSearch(image: image, barcode: nil, text: nil)
             }
             camera.onBarcode = { code in
                 guard !showResults, pendingImage == nil else { return }
@@ -468,7 +471,7 @@ struct LensSearchView: View {
         .onDisappear { camera.stop() }
         .sheet(isPresented: $showPicker, onDismiss: { camera.start() }) {
             PhotoPicker { image in
-                pendingImage = PendingImage(image: Self.normalized(image))
+                startSearch(image: image, barcode: nil, text: nil)
             }
         }
         .sheet(isPresented: $showResults, onDismiss: { camera.start() }) {
