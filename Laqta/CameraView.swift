@@ -70,7 +70,9 @@ final class CameraManager: NSObject, ObservableObject,
 
     private func configureSession() {
         session.beginConfiguration()
-        session.sessionPreset = .photo
+        // 1080p is plenty for product identification and far lighter
+        // than full-resolution photo capture on device.
+        session.sessionPreset = session.canSetSessionPreset(.hd1920x1080) ? .hd1920x1080 : .photo
         defer {
             session.commitConfiguration()
             isConfigured = true

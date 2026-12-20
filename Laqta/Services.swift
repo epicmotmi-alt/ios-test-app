@@ -180,7 +180,12 @@ extension UIImage {
         guard longest > maxDimension, longest > 0 else { return self }
         let scale = maxDimension / longest
         let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: newSize)
+        // Explicit 1x scale: the default renderer uses the screen scale
+        // (3x), tripling bitmap size and memory for no benefit here.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
         return renderer.image { _ in
             draw(in: CGRect(origin: .zero, size: newSize))
         }
@@ -697,13 +702,18 @@ final class SearchSession: ObservableObject {
         outcome = nil
         task = Task {
             do {
-                let result = try await SearchEngine.search(
-                    image: image, barcode: barcode, textQuery: textQuery, config: config)
+                // Image resizing/encoding and network work run off the
+                // main actor so the UI never freezes after capture.
+                let (result, thumbnail) = try await Task.detached(priority: .userInitiated) {
+                    let outcome = try await SearchEngine.search(
+                        image: image, barcode: barcode, textQuery: textQuery, config: config)
+                    let thumb = image?.resized(maxDimension: 240).jpegData(compressionQuality: 0.6)
+                    return (outcome, thumb)
+                }.value
                 if Task.isCancelled { return }
                 outcome = result
                 phase = .done
                 Haptics.success()
-                let thumbnail = image?.resized(maxDimension: 240).jpegData(compressionQuality: 0.6)
                 history.add(HistoryEntry(
                     id: UUID(),
                     title: result.detected.displayTitle,
