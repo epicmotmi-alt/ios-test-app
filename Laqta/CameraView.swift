@@ -218,7 +218,7 @@ struct CropView: View {
     let image: UIImage
     var onConfirm: (UIImage) -> Void
     var onUseFullImage: () -> Void
-    @Environment(\.dismiss) private var dismiss
+    var onCancel: () -> Void = {}
 
     /// Crop rectangle normalized to the displayed image (0...1).
     @State private var crop = CGRect(x: 0.15, y: 0.22, width: 0.70, height: 0.50)
@@ -226,29 +226,30 @@ struct CropView: View {
     @State private var resizeStart: CGRect?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 16) {
-                cropHeader
+        GeometryReader { geo in
+            let displayed = displayedRect(in: geo.size)
+            ZStack(alignment: .topLeading) {
+                Color.black
 
-                GeometryReader { geo in
-                    let displayed = displayedRect(in: geo.size)
-                    ZStack(alignment: .topLeading) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: geo.size.width, height: geo.size.height)
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: displayed.width, height: displayed.height)
+                    .position(x: displayed.midX, y: displayed.midY)
 
-                        dimOverlay(size: geo.size, displayed: displayed)
+                dimOverlay(size: geo.size, displayed: displayed)
 
-                        cropBorder(displayed: displayed)
-                        resizeHandle(displayed: displayed)
-                    }
+                cropBorder(displayed: displayed)
+                resizeHandle(displayed: displayed)
+
+                VStack {
+                    cropHeader
+                    Spacer()
+                    actionButtons
                 }
-
-                actionButtons
+                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
+        .ignoresSafeArea()
     }
 
     private var cropHeader: some View {
@@ -276,7 +277,7 @@ struct CropView: View {
     private var actionButtons: some View {
         HStack(spacing: 12) {
             CropActionButton(title: "إلغاء", isPrimary: false) {
-                dismiss()
+                onCancel()
             }
             CropActionButton(title: "الصورة كاملة", isPrimary: false) {
                 onUseFullImage()
@@ -454,6 +455,25 @@ struct LensSearchView: View {
                 Spacer()
                 bottomControls
             }
+
+            if let pendingImage {
+                CropView(image: pendingImage.image,
+                         onConfirm: { cropped in
+                             self.pendingImage = nil
+                             startSearch(image: cropped, barcode: nil, text: nil)
+                         },
+                         onUseFullImage: {
+                             let full = pendingImage.image
+                             self.pendingImage = nil
+                             startSearch(image: full, barcode: nil, text: nil)
+                         },
+                         onCancel: {
+                             self.pendingImage = nil
+                             camera.start()
+                         })
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
         }
         .onAppear {
             camera.onPhoto = { image in
@@ -470,21 +490,6 @@ struct LensSearchView: View {
             PhotoPicker { image in
                 pendingImage = PendingImage(image: Self.normalized(image))
             }
-        }
-        .fullScreenCover(item: $pendingImage, onDismiss: { camera.start() }) { pending in
-            CropView(image: pending.image,
-                     onConfirm: { cropped in
-                         pendingImage = nil
-                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                             startSearch(image: cropped, barcode: nil, text: nil)
-                         }
-                     },
-                     onUseFullImage: {
-                         pendingImage = nil
-                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                             startSearch(image: pending.image, barcode: nil, text: nil)
-                         }
-                     })
         }
         .sheet(isPresented: $showResults, onDismiss: { camera.start() }) {
             ResultsView(session: session)
