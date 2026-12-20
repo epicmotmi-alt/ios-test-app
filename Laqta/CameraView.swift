@@ -226,30 +226,28 @@ struct CropView: View {
     @State private var resizeStart: CGRect?
 
     var body: some View {
-        GeometryReader { geo in
-            let displayed = displayedRect(in: geo.size)
-            ZStack(alignment: .topLeading) {
-                Color.black
+        VStack(spacing: 16) {
+            cropHeader
 
-                Image(uiImage: image)
-                    .resizable()
-                    .frame(width: displayed.width, height: displayed.height)
-                    .position(x: displayed.midX, y: displayed.midY)
-
-                dimOverlay(size: geo.size, displayed: displayed)
-
-                cropBorder(displayed: displayed)
-                resizeHandle(displayed: displayed)
-
-                VStack {
-                    cropHeader
-                    Spacer()
-                    actionButtons
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .overlay {
+                    GeometryReader { geo in
+                        let displayed = CGRect(origin: .zero, size: geo.size)
+                        ZStack(alignment: .topLeading) {
+                            dimOverlay(size: geo.size, displayed: displayed)
+                            cropBorder(displayed: displayed)
+                            resizeHandle(displayed: displayed)
+                        }
+                    }
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
-            }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            actionButtons
         }
-        .ignoresSafeArea()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
     }
 
     private var cropHeader: some View {
@@ -437,25 +435,7 @@ struct LensSearchView: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            if camera.permissionDenied {
-                deniedState
-            } else if !camera.hasCamera {
-                noCameraState
-            } else {
-                CameraPreview(session: camera.session)
-                    .ignoresSafeArea()
-                viewfinderFrame
-            }
-
-            VStack {
-                topBar
-                Spacer()
-                bottomControls
-            }
-
+        Group {
             if let pendingImage {
                 CropView(image: pendingImage.image,
                          onConfirm: { cropped in
@@ -471,8 +451,8 @@ struct LensSearchView: View {
                              self.pendingImage = nil
                              camera.start()
                          })
-                    .transition(.opacity)
-                    .zIndex(10)
+            } else {
+                cameraScreen
             }
         }
         .onAppear {
@@ -496,6 +476,28 @@ struct LensSearchView: View {
                 .environmentObject(settings)
                 .environmentObject(saved)
                 .environmentObject(history)
+        }
+    }
+
+    private var cameraScreen: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if camera.permissionDenied {
+                deniedState
+            } else if !camera.hasCamera {
+                noCameraState
+            } else {
+                CameraPreview(session: camera.session)
+                    .ignoresSafeArea()
+                viewfinderFrame
+            }
+
+            VStack {
+                topBar
+                Spacer()
+                bottomControls
+            }
         }
     }
 
