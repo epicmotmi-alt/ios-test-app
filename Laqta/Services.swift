@@ -634,7 +634,9 @@ enum SearchEngine {
     static func search(image: UIImage?, barcode: String?, textQuery: String?,
                        config: SearchConfig) async throws -> SearchOutcome {
         let trimmedText = textQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if config.demoMode {
+        // Demo mode, or no price-search key yet: show demo results instead
+        // of a dead-end error, so the app always works out of the box.
+        if config.demoMode || config.searchKey.isEmpty {
             let query = barcode ?? (trimmedText.isEmpty ? "Sony WH-1000XM5" : trimmedText)
             // Small delay so the skeleton shimmer is visible and feels real.
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -664,7 +666,7 @@ enum SearchEngine {
     }
 
     static func refreshListings(query: String, config: SearchConfig, seed: Int) async throws -> [ProductListing] {
-        if config.demoMode {
+        if config.demoMode || config.searchKey.isEmpty {
             try? await Task.sleep(nanoseconds: 700_000_000)
             return DemoService.refreshListings(query: query, seed: seed)
         }
